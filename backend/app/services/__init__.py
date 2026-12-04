@@ -22,6 +22,7 @@ from app.services.waste import WasteService
 from app.services.safety import SafetyService
 from app.services.reference import ReferenceService
 from app.services.review import ReviewService
+from app.services.handover import HandoverService
 
 SERVICES: dict[str, BaseModuleService] = {
     "project": ProjectService(),
@@ -44,6 +45,7 @@ SERVICES: dict[str, BaseModuleService] = {
     "safety": SafetyService(),
     "reference": ReferenceService(),
     "review": ReviewService(),
+    "handover": HandoverService(),
 }
 
 

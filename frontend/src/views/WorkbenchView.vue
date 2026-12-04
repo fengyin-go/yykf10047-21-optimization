@@ -70,12 +70,35 @@
       </tbody>
     </table></div>
 
+    <div v-if="showAction" class="modal-backdrop" data-testid="action-modal">
+      <form class="modal" @submit.prevent="submitAction">
+        <h3>{{ actionLabel }}</h3>
+        <p class="page-desc">{{ actionRow ? `记录 ${actionRow.id}：${actionSummary}` : '' }}</p>
+        <label v-for="field in actionFields" :key="field" class="create-field">
+          <span>{{ field }}</span>
+          <input
+            v-model="actionContext[field]"
+            :data-testid="`action-context-${field}`"
+            :placeholder="`填写${field}`"
+            :required="requiredActionFields.includes(field)"
+          />
+        </label>
+        <p v-if="actionHint" class="page-desc">{{ actionHint }}</p>
+        <div class="page-actions">
+          <button class="btn" type="button" @click="showAction = false">取消</button>
+          <button class="btn primary" data-testid="submit-action" type="submit" :disabled="acting">
+            {{ acting ? '提交中…' : '确认' + actionLabel }}
+          </button>
+        </div>
+      </form>
+    </div>
+
     <div v-if="showCreate" class="modal-backdrop" data-testid="create-modal">
       <form class="modal" @submit.prevent="submitCreate">
         <h3>登记{{ meta.entity }}</h3>
         <label v-for="field in meta.fields" :key="field" class="create-field">
           <span>{{ field }}</span>
-          <input v-model="createValues[field]" :data-testid="`create-${field}`" :required="meta.fields.slice(0, 3).includes(field)" />
+          <input v-model="createValues[field]" :data-testid="`create-${field}`" :required="requiredCreateFields.includes(field)" />
         </label>
         <div class="page-actions">
           <button class="btn" type="button" @click="showCreate = false">取消</button>
@@ -111,10 +134,51 @@ const rows = ref<EntryRow[]>([])
 const total = ref(0)
 const errorMessage = ref('')
 const filters = ref<Record<string, string>>({})
-const filterFields = meta.fields.slice(0, 3)
+const filterFields = meta.filterFields ?? meta.fields.slice(0, 3)
+const requiredCreateFields = meta.requiredFields ?? meta.fields.slice(0, 3)
 const showCreate = ref(false)
 const creating = ref(false)
 const createValues = ref<Record<string, string>>({})
+const showAction = ref(false)
+const acting = ref(false)
+const actionName = ref('')
+const actionRow = ref<EntryRow | null>(null)
+const actionContext = ref<Record<string, string>>({})
+const actionFields = computed(() => meta.actionContext?.[actionName.value] ?? [])
+const requiredActionFields = computed(() =>
+  actionFields.value.filter((field) => !(/班次|受理/.test(field) && actionName.value !== '处理确认')),
+)
+const actionLabel = computed(() => actionName.value)
+const actionHint = computed(() => {
+  const row = actionRow.value
+  if (!row) return ''
+  const registration = String(row['废液登记号'] ?? '')
+  if (actionName.value === '领取' && registration) {
+    return `本次领取将按登记 ${registration} 绑定偏差台账，同类废液各自独立，不合并。`
+  }
+  if (actionName.value === '偏差签收') {
+    return `签收即确认回执归属；若签收班次与领取班次不同，该登记转交签收班次受理。`
+  }
+  if (actionName.value === '处理确认') {
+    return '只能按本登记的实际受理班次续办；已转交的由签收班次办理，原领取班次不能重复办理。'
+  }
+  if (actionName.value === '补证' && !String(row['原登记号'] ?? '')) {
+    return '只写废液类型的记录无法自动归入；请先核对来源，再补录可追溯的原登记号。'
+  }
+  if (actionName.value === '核销') {
+    return '核销前须确认原登记号可追溯，且原废液登记已完成偏差处置。'
+  }
+  return ''
+})
+const actionSummary = computed(() => {
+  const row = actionRow.value
+  if (!row) return ''
+  return meta.fields
+    .map((field) => row[field])
+    .filter((value) => value !== undefined && value !== null && String(value) !== '')
+    .slice(0, 4)
+    .join(' / ')
+})
 const stats = computed(() => [
   { label: meta.metrics[0], value: total.value },
   { label: meta.metrics[1], value: rows.value.filter((row) => row.status === meta.statuses[1]).length },
@@ -167,12 +231,42 @@ async function submitCreate() {
 
 async function runAction(action: string, row: EntryRow) {
   errorMessage.value = ''
+  const fields = meta.actionContext?.[action] ?? []
+  if (!fields.length) {
+    await performAction(action, row, {})
+    return
+  }
+  actionName.value = action
+  actionRow.value = row
+  actionContext.value = Object.fromEntries(fields.map((field) => [field, '']))
+  const registration = String(row['废液登记号'] ?? '')
+  if (action === '领取' && registration) {
+    actionContext.value['领取依据'] ||= String(row['领取依据'] ?? '')
+  }
+  if (action === '偏差签收') {
+    actionContext.value['签收班次'] ||= '乙班'
+  }
+  showAction.value = true
+}
+
+async function submitAction() {
+  if (!actionRow.value) return
+  acting.value = true
+  const ok = await performAction(actionName.value, actionRow.value, actionContext.value)
+  acting.value = false
+  if (ok) showAction.value = false
+}
+
+async function performAction(action: string, row: EntryRow, context: Record<string, string>) {
+  errorMessage.value = ''
   try {
-    const result = await applyAction(meta.key, Number(row.id), action)
+    const result = await applyAction(meta.key, Number(row.id), action, context)
     if (!result.ok) throw new Error(result.message)
     await reload()
+    return true
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '操作失败'
+    return false
   }
 }
 

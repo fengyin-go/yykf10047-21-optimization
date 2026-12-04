@@ -29,3 +29,5 @@ class EntryPayload(BaseModel):
 class ActionPayload(BaseModel):
     action: str
     remark: str | None = None
+    # 动作上下文：交接班次、领取依据、签收回执、原登记号等。
+    context: dict[str, Any] = Field(default_factory=dict)

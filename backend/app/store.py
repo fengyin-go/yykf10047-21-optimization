@@ -1,4 +1,10 @@
-"""Durable module records; a write transaction holds its snapshot through validation."""
+"""Durable module records; a write transaction holds its snapshot through validation.
+
+A single transaction may span several modules so that a claim/disposal written to the
+waste list, the handover ledger and the deviation ledger either all land or all roll
+back. SQLite's ``BEGIN IMMEDIATE`` serialises concurrent writers: two shifts trying to
+confirm the same waste cannot each commit a processing confirmation.
+"""
 
 from contextlib import closing, contextmanager
 from contextvars import ContextVar
@@ -32,16 +38,26 @@ class Store:
 
     @contextmanager
     def edit(self, module):
+        """Open a transaction on one module, yielding its mutable record list."""
+        with self.edit_many(module) as records:
+            yield records[module]
+
+    @contextmanager
+    def edit_many(self, *modules):
+        """Open one transaction over several modules, yielding a mapping of record lists."""
+        modules = tuple(dict.fromkeys(modules))
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            records = self.read(db, module)
-            token = self.active.set((db, module, records))
+            records = {module: self.read(db, module) for module in modules}
+            token = self.active.set((db, records))
             try:
-                yield
-                db.execute(
-                    "UPDATE modules SET records=? WHERE name=?",
-                    (json.dumps(records, ensure_ascii=False), module),
-                )
+                yield records
+                for module in modules:
+                    db.execute(
+                        "INSERT INTO modules(name, records) VALUES (?,?) "
+                        "ON CONFLICT(name) DO UPDATE SET records=excluded.records",
+                        (module, json.dumps(records[module], ensure_ascii=False)),
+                    )
             finally:
                 self.active.reset(token)
 
@@ -53,13 +69,19 @@ class Store:
         return json.loads(row[0]) if row else []
 
     def module_names(self):
-        return sorted(SEED_ROWS)
+        return sorted(set(SEED_ROWS) | set(self._stored_names()))
+
+    def _stored_names(self):
+        with closing(self.connect()) as db:
+            return [row[0] for row in db.execute("SELECT name FROM modules ORDER BY name")]
 
     def rows(self, module):
         active = self.active.get()
         if active:
-            db, current, records = active
-            return records if module == current else self.read(db, module)
+            db, records = active
+            if module in records:
+                return records[module]
+            return self.read(db, module)
         with closing(self.connect()) as db:
             return self.read(db, module)
 

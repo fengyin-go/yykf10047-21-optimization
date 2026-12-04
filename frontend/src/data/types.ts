@@ -19,6 +19,12 @@ export type ModuleMeta = {
   actionTargets: Record<string, string>
   hold?: { action: string; source: string; match_field: string; source_status: string; message: string } | null
   metrics: string[]
+  /** 动作执行前需要补录的上下文，键为动作名，值为要填写的字段列表。 */
+  actionContext?: Record<string, string[]>
+  /** 筛选栏展示的字段；缺省取前三个字段。 */
+  filterFields?: string[]
+  /** 登记时必填的字段；缺省取前三个字段。 */
+  requiredFields?: string[]
 }
 
 export type PageResult = {
@@ -31,6 +37,7 @@ export type PageResult = {
 export type ActionResult = {
   ok: boolean
   message: string
+  entry?: EntryRow | null
 }
 
 export type OverviewResult = {
